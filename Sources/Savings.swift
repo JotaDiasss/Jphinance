@@ -14,7 +14,7 @@ struct SavingsDeposit: Identifiable {
     }
 
     init?(key: String, entry: Entry) {
-        guard key.hasPrefix("savings.v1:"), case .budget(let amount) = entry.value, amount > 0 else { return nil }
+        guard key.hasPrefix("savings.v1:"), case .budget(let amount) = entry.value, amount != 0 else { return nil }
         let parts = key.split(separator: ":")
         guard parts.count == 4, UUID(uuidString: String(parts[1])) != nil,
               let day = Int(parts[2]), (1...12).contains(day / 100 % 100), (1...31).contains(day % 100),
@@ -63,66 +63,97 @@ struct SavingsSummary: View {
     }
 }
 
-private struct DepositForm: Identifiable {
-    let id = UUID()
-    let box: String
+enum FundAction: String, Identifiable {
+    case deposit = "Guardar dinheiro", withdraw = "Retirar dinheiro"
+    var id: Self { self }
+}
+
+enum FundDestination { case newBox, box(String), goal }
+
+struct FundActions: View {
+    let balance: Int
+    let deposit: () -> Void
+    let withdraw: () -> Void
+    let edit: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 128))], alignment: .leading, spacing: 8) {
+            Button("Guardar dinheiro", action: deposit)
+            Button("Retirar dinheiro", action: withdraw).disabled(balance <= 0)
+            Button("Editar", action: edit)
+            Button("Excluir", role: .destructive, action: remove)
+        }
+    }
+}
+
+private enum BoxSheet: Identifiable {
+    case movement(FundAction, String?), rename(String)
+    var id: String {
+        switch self {
+        case let .movement(action, name): return action.rawValue + (name ?? "")
+        case let .rename(name): return "editar:" + name
+        }
+    }
 }
 
 struct SavingsPage: View {
     @EnvironmentObject private var store: Store
-    @State private var form: DepositForm?
-    @State private var expanded: Set<String> = []
-    @State private var pendingDelete: SavingsDeposit?
+    @State private var sheet: BoxSheet?
+    @State private var pendingDelete: String?
 
     var body: some View {
         let balances = SavingsBalances(rows: store.rows)
-        let groups = balances.groups
-        let names = balances.names
-        return VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18) {
             Panel {
                 Label("Total guardado", systemImage: "archivebox.fill").foregroundStyle(Color.mintLeaf)
                 Text(money(balances.total)).font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
-                Button { form = DepositForm(box: "") } label: { Label("Guardar dinheiro", systemImage: "plus") }
+                Button { sheet = .movement(.deposit, nil) } label: { Label("Nova caixinha", systemImage: "plus") }
                     .buttonStyle(FinanceButtonStyle(appearance: .primary))
             }
-            if names.isEmpty {
+            if balances.names.isEmpty {
                 Text("Registre um valor para começar sua primeira caixinha.").foregroundStyle(.secondary)
             }
-            ForEach(names, id: \.self) { name in
-                boxCard(name, items: groups[name] ?? [])
+            ForEach(balances.names, id: \.self) { name in
+                boxCard(name, items: balances.groups[name, default: []])
             }
         }
-        .sheet(item: $form) { initial in
-            SavingsEditor(initialBox: initial.box, names: names).environmentObject(store)
+        .sheet(item: $sheet) { route in
+            switch route {
+            case let .movement(action, name):
+                MovementEditor(action: action, destination: name.map(FundDestination.box) ?? .newBox)
+                    .environmentObject(store)
+            case let .rename(name): BoxNameEditor(original: name).environmentObject(store)
+            }
         }
-        .confirmationDialog("Excluir este registro?", isPresented: Binding(get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible, presenting: pendingDelete) { item in
-            Button("Excluir registro", role: .destructive) { store.set(item.id, .deleted) }
+        .confirmationDialog("Excluir caixinha?", isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible, presenting: pendingDelete) { name in
+            Button("Excluir caixinha", role: .destructive) {
+                let items = SavingsBalances(rows: store.rows).groups[name, default: []]
+                store.set(items.map { ($0.id, Content.deleted) })
+            }
             Button("Cancelar", role: .cancel) {}
-        } message: { item in Text(money(item.cents) + " serão removidos do saldo de " + item.box + ".") }
+        } message: { name in Text("A caixinha \(name) e seu histórico serão excluídos.") }
     }
 
     private func boxCard(_ name: String, items: [SavingsDeposit]) -> some View {
-        Panel {
+        let balance = items.reduce(0) { $0 + $1.cents }
+        return Panel {
             HStack {
                 Label(name, systemImage: "archivebox").font(.headline)
                 Spacer()
-                Text(money(items.reduce(0) { $0 + $1.cents })).font(.title3.bold().monospacedDigit())
+                Text(money(balance)).font(.title3.bold().monospacedDigit())
             }
-            HStack {
-                Button("Guardar aqui") { form = DepositForm(box: name) }
-                Button(expanded.contains(name) ? "Ocultar histórico" : "Ver histórico") {
-                    if expanded.contains(name) { expanded.remove(name) } else { expanded.insert(name) }
-                }
-            }
-            if expanded.contains(name) {
-                Divider()
+            FundActions(balance: balance, deposit: { sheet = .movement(.deposit, name) },
+                        withdraw: { sheet = .movement(.withdraw, name) },
+                        edit: { sheet = .rename(name) }, remove: { pendingDelete = name })
+            DisclosureGroup("Histórico") {
                 ForEach(items) { item in
                     HStack {
                         Text(BookDate.date(in: item.day / 100, day: item.day % 100), format: .dateTime.day().month(.wide).year())
                         Spacer()
                         Text(money(item.cents)).monospacedDigit()
-                        Button { pendingDelete = item } label: { Image(systemName: "trash") }.accessibilityLabel("Excluir registro")
                     }
                 }
             }
@@ -130,43 +161,107 @@ struct SavingsPage: View {
     }
 }
 
-private struct SavingsEditor: View {
-    let initialBox: String
-    let names: [String]
+struct MovementEditor: View {
+    let action: FundAction
+    let destination: FundDestination
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
-    @State private var box = ""
-    @State private var amount = ""
+    @State private var name = ""
+    @State private var amount = "0,00"
     @State private var day = Date()
     @State private var error = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Guardar dinheiro").font(.title2.bold())
+            Text(action.rawValue).font(.title2.bold())
+            switch destination {
+            case .newBox: TextField("Nome da caixinha", text: $name)
+            case let .box(box): Text(box).foregroundStyle(.secondary)
+            case .goal: Text(store.goal?.title ?? "Meta").foregroundStyle(.secondary)
+            }
+            BankAmountField("Valor (R$)", text: $amount)
+            if case .goal = destination {} else {
+                LedgerDateField(date: $day, dueDay: .constant(1), monthlyDay: false)
+            }
+            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
             HStack {
-                TextField("Nome da caixinha", text: $box)
-                if !names.isEmpty {
-                    Menu { ForEach(names, id: \.self) { name in Button(name) { box = name } } }
-                    label: { Image(systemName: "chevron.down") }.accessibilityLabel("Escolher caixinha")
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(action == .deposit ? "Guardar" : "Retirar", action: save)
+                    .keyboardShortcut(.defaultAction).buttonStyle(FinanceButtonStyle(appearance: .primary))
+            }
+        }.textFieldStyle(.roundedBorder).padding(24).frame(minWidth: 360)
+    }
+
+    private func save() {
+        guard let value = amountInCents(amount), value > 0 else { error = "Informe um valor maior que zero."; return }
+        let delta = action == .deposit ? value : -value
+        let ok: Bool
+        switch destination {
+        case .goal:
+            guard var goal = store.goal else { error = "Esta meta foi excluída."; return }
+            guard action != .withdraw || value <= goal.saved else { error = "Saldo insuficiente."; return }
+            guard goal.saved <= Int.max - value || action == .withdraw else { error = "Valor muito alto."; return }
+            goal.saved += delta
+            ok = store.set("goal", .goal(goal))
+        case .newBox, .box:
+            let balances = SavingsBalances(rows: store.rows)
+            let box: String
+            if case let .box(existing) = destination {
+                guard let items = balances.groups[existing] else { error = "Esta caixinha foi excluída."; return }
+                guard action != .withdraw || value <= items.reduce(0, { $0 + $1.cents }) else { error = "Saldo insuficiente."; return }
+                box = existing
+            } else {
+                box = name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+                guard !box.isEmpty, box.count <= 64 else { error = "Use um nome de até 64 caracteres."; return }
+                guard !balances.names.contains(where: { $0.caseInsensitiveCompare(box) == .orderedSame }) else {
+                    error = "Já existe uma caixinha com esse nome."; return
                 }
             }
-            TextField("Valor (R$)", text: $amount)
-            LedgerDateField(date: $day, dueDay: .constant(1), monthlyDay: false)
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(Color.mintLeaf) }
-            HStack { Spacer(); Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Guardar") { save() }.keyboardShortcut(.defaultAction)
-                    .buttonStyle(FinanceButtonStyle(appearance: .primary))
-            }
+            ok = store.set(SavingsDeposit.key(box: box, date: day), .budget(delta))
         }
-        .textFieldStyle(.roundedBorder).padding(24).frame(minWidth: 360)
-        .onAppear { box = initialBox.isEmpty ? "Reserva livre" : initialBox }
+        if ok { dismiss() } else { error = "Não foi possível salvar a alteração." }
     }
+}
+
+private struct BoxNameEditor: View {
+    let original: String
+    @State private var name: String
+    @State private var error = ""
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+
+    init(original: String) { self.original = original; _name = State(initialValue: original) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Editar caixinha").font(.title2.bold())
+            TextField("Nome da caixinha", text: $name)
+            if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Salvar") { save() }.keyboardShortcut(.defaultAction)
+            }
+        }.textFieldStyle(.roundedBorder).padding(24).frame(minWidth: 360)
+    }
+
     private func save() {
-        let text = box.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.count <= 64 else { error = "Use um nome de até 64 caracteres."; return }
-        guard let value = amountInCents(amount), value > 0 else { error = "Informe um valor maior que zero."; return }
-        let name = names.first { $0.caseInsensitiveCompare(text) == .orderedSame } ?? text
-        if store.set(SavingsDeposit.key(box: name, date: day), .budget(value)) { dismiss() }
-        else { error = "Não foi possível salvar este registro." }
+        let newName = name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        guard !newName.isEmpty, newName.count <= 64 else { error = "Use um nome de até 64 caracteres."; return }
+        let balances = SavingsBalances(rows: store.rows)
+        guard let items = balances.groups[original] else { error = "Esta caixinha foi excluída."; return }
+        if newName == original { dismiss(); return }
+        guard !balances.names.contains(where: { $0 != original && $0.caseInsensitiveCompare(newName) == .orderedSame }) else {
+            error = "Já existe uma caixinha com esse nome."; return
+        }
+        let suffix = Data(newName.utf8).base64EncodedString()
+        var changes: [(String, Content)] = []
+        for item in items {
+            let prefix = item.id.split(separator: ":").dropLast().joined(separator: ":")
+            changes.append((item.id, .deleted))
+            changes.append((prefix + ":" + suffix, .budget(item.cents)))
+        }
+        if store.set(changes) { dismiss() } else { error = "Não foi possível editar a caixinha." }
     }
 }

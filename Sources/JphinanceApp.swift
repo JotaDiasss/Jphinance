@@ -111,13 +111,42 @@ struct FinanceGlass: View {
 
 struct Panel<Inner: View>: View {
     let content: Inner
-    init(@ViewBuilder content: () -> Inner) { self.content = content() }
+    var fillHeight: Bool
+    init(fillHeight: Bool = false, @ViewBuilder content: () -> Inner) {
+        self.fillHeight = fillHeight
+        self.content = content()
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 15) { content }
-            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
             .background(FinanceGlass(radius: 22))
     }
 }
+struct EqualHeightColumns: Layout {
+    var spacing: CGFloat = 18
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let width = proposal.width ?? 680
+        let columnWidth = max(0, (width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count))
+        let height = subviews.map {
+            $0.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height
+        }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let width = max(0, (bounds.width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count))
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (width + spacing), y: bounds.minY),
+                          anchor: .topLeading,
+                          proposal: ProposedViewSize(width: width, height: bounds.height))
+        }
+    }
+}
+
 struct Dashboard: View {
     @EnvironmentObject var store: Store
     @Environment(\.scenePhase) var scenePhase
@@ -246,7 +275,7 @@ struct Dashboard: View {
         case .monthly:
             monthlyCards
         case .goal:
-            if wide { HStack(alignment: .top, spacing: 18) { goalCard; advice } } else { goalCard; advice }
+            if wide { EqualHeightColumns(spacing: 18) { goalCard; advice } } else { goalCard; advice }
         case .savings:
             SavingsPage()
         case .settings:
@@ -418,13 +447,14 @@ struct Dashboard: View {
         }
     }
     var goalCard: some View {
-        Panel { Label("Minha meta", systemImage: "scope").foregroundStyle(Color.mintLeaf)
+        Panel(fillHeight: page == .goal) { Label("Minha meta", systemImage: "scope").foregroundStyle(Color.mintLeaf)
             if let g = store.goal {
                 Text(g.title).font(.title2.bold())
                 if let notes = g.notes, !notes.isEmpty { Text(notes).fixedSize(horizontal: false, vertical: true) }
                 Text(g.deadline, format: .dateTime.day().month(.wide).year()).foregroundStyle(.secondary)
                 ProgressView(value: min(1, Double(g.saved)/Double(max(1,g.target)))).tint(.mintLeaf)
                 HStack { metric("Guardado",money(g.saved)); Spacer(); metric("Objetivo",money(g.target)) }
+                Divider()
                 FundActions(balance: g.saved, deposit: { goalMovement = .deposit }, withdraw: { goalMovement = .withdraw },
                             edit: { editor = .goal }, remove: { confirmingGoalRemoval = true })
                     .sheet(item: $goalMovement) { action in
@@ -440,7 +470,7 @@ struct Dashboard: View {
     @ViewBuilder var advice: some View {
         if let g = store.goal {
             let p = Plan(goal: g, budget: store.budget, expenses: monthRows)
-            Panel { Text("Plano de economia").font(.title3.bold())
+            Panel(fillHeight: true) { Text("Plano de economia").font(.title3.bold())
                 if p.remaining == 0 { Text("Meta alcançada.") }
                 else if p.expired { Text("O prazo terminou. Atualize a data para recalcular.") }
                 else {

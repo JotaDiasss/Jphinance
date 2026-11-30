@@ -78,12 +78,22 @@ struct FundActions: View {
     let remove: () -> Void
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 128))], alignment: .leading, spacing: 8) {
-            Button("Guardar dinheiro", action: deposit)
-            Button("Retirar dinheiro", action: withdraw).disabled(balance <= 0)
-            Button("Editar", action: edit)
-            Button("Excluir", role: .destructive, action: remove)
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            Button(action: deposit) {
+                Text("Guardar dinheiro").frame(maxWidth: .infinity).frame(height: 30)
+            }
+            Button(action: withdraw) {
+                Text("Retirar dinheiro").frame(maxWidth: .infinity).frame(height: 30)
+            }.disabled(balance <= 0)
+            Button(action: edit) {
+                Text("Editar").frame(maxWidth: .infinity).frame(height: 30)
+            }
+            Button(role: .destructive, action: remove) {
+                Text("Excluir").foregroundStyle(.red).frame(maxWidth: .infinity).frame(height: 30)
+            }
         }
+        .font(.system(size: 13, weight: .semibold))
+        .buttonStyle(FinanceButtonStyle())
     }
 }
 
@@ -114,8 +124,10 @@ struct SavingsPage: View {
             if balances.names.isEmpty {
                 Text("Registre um valor para começar sua primeira caixinha.").foregroundStyle(.secondary)
             }
-            ForEach(balances.names, id: \.self) { name in
-                boxCard(name, items: balances.groups[name, default: []])
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), alignment: .top)], spacing: 18) {
+                ForEach(balances.names, id: \.self) { name in
+                    boxCard(name, items: balances.groups[name, default: []])
+                }
             }
         }
         .sheet(item: $sheet) { route in
@@ -140,11 +152,12 @@ struct SavingsPage: View {
     private func boxCard(_ name: String, items: [SavingsDeposit]) -> some View {
         let balance = items.reduce(0) { $0 + $1.cents }
         return Panel {
-            HStack {
-                Label(name, systemImage: "archivebox").font(.headline)
-                Spacer()
-                Text(money(balance)).font(.title3.bold().monospacedDigit())
-            }
+            Label(name, systemImage: "archivebox")
+                .font(.headline).lineLimit(1).help(name)
+            Text(money(balance))
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Divider()
             FundActions(balance: balance, deposit: { sheet = .movement(.deposit, name) },
                         withdraw: { sheet = .movement(.withdraw, name) },
                         edit: { sheet = .rename(name) }, remove: { pendingDelete = name })

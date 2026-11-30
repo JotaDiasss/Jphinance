@@ -129,6 +129,7 @@ struct Dashboard: View {
     @State private var wholeMonth = true
     @State private var removing: Expense?
     @State private var confirmingGoalRemoval = false
+    @State private var goalMovement: FundAction?
     @State private var report: ExpenseReport?
     @State private var link = ""
     @State private var pairing = false
@@ -281,15 +282,30 @@ struct Dashboard: View {
             Button("Abrir agenda") { select(.agenda) }
         }
     }
-    func row(_ e: Expense) -> some View {
-        HStack {
-            Image(systemName: e.repeatsMonthly ? "repeat" : e.category.symbol).foregroundStyle(Color.mintLeaf).frame(width: 34, height: 34).background(Color.pine,in: RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 3) { Text(e.title).font(.body.weight(.medium)); Text(e.date, format: .dateTime.day().month().year()).font(.caption).foregroundStyle(.secondary) }
-            Spacer(); Text(money(e.cents)).font(.subheadline.monospacedDigit())
-            if !e.repeatsMonthly {
-                Menu { Button("Editar") { editor = .expense(e) }; Button("Excluir", role: .destructive) { removing = e } } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Opções de " + e.title)
+    private func expenseActions(_ expense: Expense) -> some View {
+        VStack(spacing: 6) {
+            Button { editor = .expense(expense) } label: {
+                Label("Editar", systemImage: "pencil").frame(width: 70, height: 18)
+            }
+            Button(role: .destructive) { removing = expense } label: {
+                Label("Excluir", systemImage: "trash").foregroundStyle(.red).frame(width: 70, height: 18)
             }
         }
+        .disabled(expense.endsBefore != nil)
+    }
+
+    func row(_ e: Expense) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(e.title).font(.body.weight(.medium)).lineLimit(2).help(e.title)
+                Text(e.date, format: .dateTime.day().month().year()).font(.caption).foregroundStyle(.secondary)
+                Text(money(e.cents)).font(.subheadline.monospacedDigit())
+            }
+            Spacer(minLength: 4)
+            expenseActions(e)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 86)
     }
     var categories: some View {
         var totals: [Category: Int] = [:]
@@ -376,21 +392,26 @@ struct Dashboard: View {
                     Button("Adicionar gasto fixo") { editor = .expense(nil) }
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 225), spacing: 16)], spacing: 16) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16)], spacing: 16) {
                 ForEach(active) { e in
                     Panel {
-                        Label(e.title, systemImage: "repeat").font(.headline)
-                        Text(e.category.label).font(.caption).foregroundStyle(.secondary)
-                        Text(money(e.cents)).font(.title2.bold().monospacedDigit())
-                        if let rate = e.rate(in: BookDate.month(e.date)) {
-                            Text("Todo mês, dia " + String(rate.day)).foregroundStyle(.secondary)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Label(e.title, systemImage: "repeat").font(.headline).lineLimit(2).help(e.title)
+                                Text(e.category.label).font(.caption).foregroundStyle(.secondary)
+                                Text(money(e.cents)).font(.headline.monospacedDigit())
+                                if let rate = e.rate(in: BookDate.month(e.date)) {
+                                    Text("Todo mês, dia " + String(rate.day)).font(.caption)
+                                }
+                                if BookDate.month(e.date) > BookDate.month(now) {
+                                    Text("Início: " + e.date.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "pt_BR")))).font(.caption)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            expenseActions(e)
                         }
-                        if BookDate.month(e.date) > BookDate.month(now) {
-                            Text("Início: " + e.date.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "pt_BR")))).font(.caption)
-                        }
-                        HStack { Button("Editar") { editor = .expense(e) }
-                            Button("Excluir", role: .destructive) { removing = e }
-                        }
+                        .frame(height: 108)
+
                     }
                 }
             }
@@ -404,14 +425,15 @@ struct Dashboard: View {
                 Text(g.deadline, format: .dateTime.day().month(.wide).year()).foregroundStyle(.secondary)
                 ProgressView(value: min(1, Double(g.saved)/Double(max(1,g.target)))).tint(.mintLeaf)
                 HStack { metric("Guardado",money(g.saved)); Spacer(); metric("Objetivo",money(g.target)) }
-                HStack {
-                    Button("Atualizar meta") { editor = .goal }
-                    Button("Excluir meta", role: .destructive) { confirmingGoalRemoval = true }
+                FundActions(balance: g.saved, deposit: { goalMovement = .deposit }, withdraw: { goalMovement = .withdraw },
+                            edit: { editor = .goal }, remove: { confirmingGoalRemoval = true })
+                    .sheet(item: $goalMovement) { action in
+                        MovementEditor(action: action, destination: .goal).environmentObject(store)
+                    }
                         .confirmationDialog("Excluir esta meta?", isPresented: $confirmingGoalRemoval, titleVisibility: .visible) {
                             Button("Excluir meta", role: .destructive) { store.set("goal", .deleted) }
                             Button("Cancelar", role: .cancel) {}
                         } message: { Text("O objetivo e seu progresso serão removidos. O saldo das caixinhas é independente.") }
-                }
             } else { Text("Quanto você quer guardar?").font(.title3.bold()); Button("Criar meta") { editor = .goal } }
         }
     }
@@ -441,14 +463,23 @@ struct Dashboard: View {
     var budgetCard: some View {
         Panel { metric("Orçamento mensal", money(store.budget)); Button("Editar orçamento") { editor = .budget } }
     }
+    @State private var changingSyncLink = false
     var syncCard: some View {
         Panel { Label("Sincronização", systemImage: "arrow.triangle.2.circlepath").font(.title3.bold())
             Text(store.status)
-            if store.connected { Button("Sincronizar agora") { Task { await store.sync() } } }
-            else {
-                Text("Cole o mesmo link privado nos três aparelhos.").foregroundStyle(.secondary)
+            if store.connected {
+                Button("Sincronizar agora") { Task { await store.sync() } }.disabled(pairing)
+                if !changingSyncLink {
+                    Button("Trocar link de sync") { changingSyncLink = true }
+                }
+            }
+            if !store.connected || changingSyncLink {
+                Text(store.connected ? "Cole o novo link privado. Os dados locais serão sincronizados com esse destino." : "Cole o mesmo link privado nos três aparelhos.").foregroundStyle(.secondary)
                 SecureField("Link privado", text: $link).textFieldStyle(.roundedBorder)
-                Button(pairing ? "Conectando…" : "Conectar") { pairing = true; Task { if await store.pair(link) { link = "" }; pairing = false } }.disabled(link.isEmpty || pairing)
+                Button(pairing ? "Conectando…" : "Conectar") { pairing = true; Task { if await store.pair(link) { link = ""; changingSyncLink = false }; pairing = false } }.disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pairing)
+                if store.connected {
+                    Button("Cancelar") { changingSyncLink = false; link = "" }.disabled(pairing)
+                }
             }
         }
     }

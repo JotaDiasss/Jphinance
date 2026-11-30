@@ -10,8 +10,8 @@ struct EntryEditor: View {
     @State private var dueDay = 1
     @State private var title = ""
     @State private var notes = ""
-    @State private var amount = ""
-    @State private var saved = "0"
+    @State private var amount = "0,00"
+    @State private var saved = "0,00"
     @State private var date = Date()
     @State private var fixed = false
     @State private var warning = ""
@@ -23,12 +23,6 @@ struct EntryEditor: View {
     var heading: String {
         switch mode { case .goal: return "Minha meta"; case .budget: return "Orçamento mensal"; case .expense(let e): return e == nil ? "Novo gasto" : "Editar gasto" }
     }
-    func amountField(_ name: String, _ value: Binding<String>) -> some View {
-        TextField(name, text: value)
-            #if os(iOS)
-            .keyboardType(.decimalPad)
-            #endif
-    }
     var body: some View {
         NavigationStack {
             Form {
@@ -36,7 +30,7 @@ struct EntryEditor: View {
                 case .expense:
                     Section("Gasto") {
                         TextField("Descrição", text: $title)
-                        amountField("Valor (R$)", $amount)
+                        BankAmountField("Valor (R$)", text: $amount)
                         Picker("Categoria", selection: $category) {
                             ForEach(Category.selectable) { item in Label(item.label, systemImage: item.symbol).tag(item) }
                         }
@@ -44,18 +38,18 @@ struct EntryEditor: View {
                         if editingSeries {
                             Text("Alterações valem a partir deste mês ou do início da cobrança, se for posterior.").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Toggle("Repetir todo mês", isOn: $fixed).toggleStyle(.switch)
+                            Toggle("Fixo", isOn: $fixed).toggleStyle(.switch)
                         }
                     }
                 case .budget:
-                    Section("Limite mensal") { amountField("Valor (R$)", $amount) }
+                    Section("Limite mensal") { BankAmountField("Valor (R$)", text: $amount) }
                 case .goal:
                     Section("Objetivo") {
                         TextField("Nome da meta", text: $title)
                         TextField("Descrição (opcional)", text: $notes, axis: .vertical)
                             .lineLimit(2...4)
-                        amountField("Valor da meta (R$)", $amount)
-                        amountField("Já guardado (R$)", $saved)
+                        BankAmountField("Valor da meta (R$)", text: $amount)
+                        BankAmountField("Já guardado (R$)", text: $saved)
                         LedgerDateField(date: $date, dueDay: .constant(1), monthlyDay: false, label: "Prazo")
                     }
                 }

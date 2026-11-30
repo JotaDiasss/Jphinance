@@ -7,6 +7,7 @@ enum StoreError: Error { case invalid, denied, conflict, storage }
 struct Blob: Codable { let iv: Data; let data: Data }
 struct RequestBody: Encodable { let token: String; let op: String; var rev: Int?; var blob: Blob? }
 struct Reply: Decodable { let rev: Int?; let blob: Blob?; let conflict: Bool? }
+struct SyncConnection: Codable { let secret: Data; let endpoint: URL }
 enum KeyStore {
     static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Jphinance.Sync.v1", kSecAttrAccount as String: "personal"]
@@ -33,14 +34,23 @@ enum KeyStore {
     private let file: URL
     private let device = UUID().uuidString
     private var key: Data?
+    private var endpoint: URL?
     private var syncing = false
     private var pending = false
+    private var pairing = false
     private var failedLoad = false
     private static let host = Bundle.main.object(forInfoDictionaryKey: "JphinanceSyncHost") as? String ?? ""
     init() {
         file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Jphinance", isDirectory: true).appendingPathComponent("ledger.json")
-        key = KeyStore.read()
+        let saved = KeyStore.read()
+        if let saved, let connection = try? JSONDecoder().decode(SyncConnection.self, from: saved) {
+            key = connection.secret
+            endpoint = connection.endpoint
+        } else {
+            key = saved
+            endpoint = URL(string: "https://" + Self.host + "/sync")
+        }
         connected = key != nil
         if FileManager.default.fileExists(atPath: file.path) {
             do { rows = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file)) }
@@ -125,16 +135,24 @@ enum KeyStore {
         rows = next
     }
     @discardableResult func set(_ id: String, _ value: Content) -> Bool {
+        set([(id, value)])
+    }
+    @discardableResult func set(_ changes: [(String, Content)]) -> Bool {
         var next = rows
-        next[id] = Entry(clock: (rows.values.map { $0.clock }.max() ?? 0) + 1, device: device, value: value)
+        var clock = rows.values.map { $0.clock }.max() ?? 0
+        for (id, value) in changes {
+            clock += 1
+            next[id] = Entry(clock: clock, device: device, value: value)
+        }
         do { try persist(next); Task { await sync() }; return true }
         catch { message = "Não foi possível salvar a alteração neste aparelho."; return false }
     }
     static func derive(_ data: Data, _ purpose: String) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: data), salt: Data("Jphinance 1".utf8), info: Data(purpose.utf8), outputByteCount: 32)
     }
-    private func request(_ op: String, _ secret: Data, rev: Int? = nil, blob: Blob? = nil) async throws -> Reply {
-        var req = URLRequest(url: URL(string: "https://" + Self.host + "/sync")!)
+    private func request(_ op: String, _ secret: Data, rev: Int? = nil, blob: Blob? = nil, endpoint override: URL? = nil) async throws -> Reply {
+        guard let url = override ?? endpoint else { throw StoreError.invalid }
+        var req = URLRequest(url: url)
         req.httpMethod = "POST"; req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let token = Self.derive(secret, "login").withUnsafeBytes { Data($0).base64EncodedString() }
@@ -146,18 +164,44 @@ enum KeyStore {
         return try JSONDecoder().decode(Reply.self, from: data)
     }
     func pair(_ text: String) async -> Bool {
-        guard let u = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), u.host == Self.host, u.scheme == "https", u.path == "/parear", let f = u.fragment, f.count == 43,
+        guard !pairing else { return false }
+        pairing = true
+        defer { pairing = false }
+        while syncing {
+            do { try await Task.sleep(nanoseconds: 100_000_000) }
+            catch { return false }
+        }
+        guard let u = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), u.host?.isEmpty == false, u.scheme?.lowercased() == "https", u.user == nil, u.password == nil, u.query == nil, u.path == "/parear", let f = u.fragment, f.count == 43,
               let data = Data(base64Encoded: f.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "="), data.count == 32 else {
             message = "Cole o link privado completo do Jphinance."; return false
         }
+        var server = u
+        server.path = "/sync"
+        server.fragment = nil
+        guard let nextEndpoint = server.url else {
+            message = "O endereço do servidor no link é inválido."
+            return false
+        }
         do {
-            let reply = try await request("get", data)
+            let reply = try await request("get", data, endpoint: nextEndpoint)
             guard reply.rev != nil else { throw StoreError.invalid }
-            try KeyStore.save(data); key = data; connected = true; await sync(); return true
+            if let blob = reply.blob {
+                guard blob.data.count >= 16 else { throw StoreError.invalid }
+                let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: blob.iv), ciphertext: blob.data.dropLast(16), tag: blob.data.suffix(16))
+                _ = try JSONDecoder().decode(Ledger.self, from: AES.GCM.open(box, using: Self.derive(data, "vault")))
+            }
+            let connection = SyncConnection(secret: data, endpoint: nextEndpoint)
+            try KeyStore.save(JSONEncoder().encode(connection))
+            key = data
+            endpoint = nextEndpoint
+            connected = true
+            pairing = false
+            await sync()
+            return true
         } catch { message = "Não foi possível conectar. Confira o link e a internet."; return false }
     }
     func sync() async {
-        guard let key, !failedLoad else { return }
+        guard let key, !failedLoad, !pairing else { return }
         if syncing { pending = true; return }
         syncing = true; defer { syncing = false }
         status = "Sincronizando…"

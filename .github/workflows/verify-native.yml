@@ -1,0 +1,13 @@
+name: Verify macOS release
+on:
+  push:
+    branches: [verify/macos-1.1.0]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native sources for Apple Silicon
+        run: xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx13.0 Sources/*.swift -o "$RUNNER_TEMP/Jphinance"

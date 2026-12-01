@@ -206,8 +206,9 @@ private struct CloudAccountForm: View {
         case .login: return "Abra seu cofre e continue de onde parou."
         case .signup: return "Use seu e-mail para criar um cofre que você possa abrir nos dois aparelhos."
         case .confirm:
-            return sentVerificationEmail ? "Enviamos um e-mail de confirmação para \(emailAddress)."
-                                         : "Use a mensagem que recebeu ao criar a conta."
+            return sentVerificationEmail
+                ? "Abra o e-mail enviado para \(emailAddress) e clique em ‘Confirm email address’. O PWA pode abrir; isso confirma a conta também para o Mac. Depois volte aqui e escolha ‘Já confirmei meu e-mail’ para entrar."
+                : "Se você já clicou no botão do e-mail, escolha ‘Já confirmei meu e-mail’ e entre com sua senha."
         case .recover: return "Informe o e-mail da conta para pedir um link ou código de recuperação."
         case .reset:
             return recoveryProof == nil
@@ -316,7 +317,7 @@ private struct CloudAccountForm: View {
                     .accessibilityLabel("Código ou link do e-mail")
                     .focused($focus, equals: .code)
             }
-            Text("Se recebeu um link, copie o endereço do botão do e-mail antes de abri-lo.")
+            Text("Se recebeu apenas um botão, clique nele para confirmar e depois volte para entrar. Para confirmar aqui, copie o endereço original do botão antes de abri-lo.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -9,12 +9,14 @@ Este repositório contém o código SwiftUI do aplicativo macOS e um pacote pron
 | `Sources/JphinanceApp.swift` | Entrada do app, navegação e componentes gerais |
 | `Sources/Ledger.swift` | Modelos, datas e regras dos lançamentos |
 | `Sources/Store.swift` | Persistência e estado compartilhado |
+| `Sources/Backup.swift` | Formato de backup, criptografia e resolução de conflitos na importação |
+| `Sources/BackupSettings.swift` | Exportação e importação nos Ajustes |
 | `Sources/Agenda.swift` | Calendário e relatórios |
 | `Sources/EntryEditor.swift` | Formulários e validação |
 | `Sources/BankAmountField.swift` | Entrada monetária em centavos |
 | `Sources/Savings.swift` | Metas e caixinhas |
 
-`dist/Jphinance-Mac-1.1.1.zip` é um artefato de distribuição; o código compilado pelo iniciador está dentro de `Jphinance.app/Contents/Resources/Sources` no ZIP. Se alterar um dos arquivos Swift para uma nova versão, atualize também o pacote distribuído e teste a abertura do app. O ZIP pode estar em uma versão diferente dos arquivos Swift em `Sources/` até que essa atualização seja feita.
+`dist/Jphinance-Mac-1.1.2.zip` é um artefato de distribuição; o código compilado pelo iniciador está dentro de `Jphinance.app/Contents/Resources/Sources` no ZIP. Se alterar um dos arquivos Swift para uma nova versão, atualize também o pacote distribuído e teste a abertura do app. O ZIP pode estar em uma versão diferente dos arquivos Swift em `Sources/` até que essa atualização seja feita.
 
 ## Sincronização
 

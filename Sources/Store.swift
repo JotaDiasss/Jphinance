@@ -147,6 +147,29 @@ enum KeyStore {
         do { try persist(next); Task { await sync() }; return true }
         catch { message = "Não foi possível salvar a alteração neste aparelho."; return false }
     }
+    func backupSnapshot() throws -> Ledger {
+        guard !failedLoad else { throw BackupError.unavailable }
+        return rows
+    }
+
+    func importBackup(_ backup: Ledger, expected: BackupPlan, useBackup: Bool) throws -> Int {
+        guard !failedLoad else { throw BackupError.unavailable }
+        let plan = BackupPlan(local: rows, backup: backup)
+        guard plan == expected else { throw BackupError.changed }
+        let changes = plan.changes(useBackup: useBackup)
+        guard !changes.isEmpty else { return 0 }
+        var next = rows
+        var clock = max(rows.values.map(\.clock).max() ?? 0, backup.values.map(\.clock).max() ?? 0)
+        guard clock >= 0, clock < Backup.maxRevision - changes.count else { throw BackupError.invalid }
+        for (id, value) in changes {
+            clock += 1
+            next[id] = Entry(clock: clock, device: device, value: value)
+        }
+        try persist(next)
+        Task { await sync() }
+        return changes.count
+    }
+
     static func derive(_ data: Data, _ purpose: String) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: data), salt: Data("Jphinance 1".utf8), info: Data(purpose.utf8), outputByteCount: 32)
     }

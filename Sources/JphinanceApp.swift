@@ -280,6 +280,7 @@ struct Dashboard: View {
             SavingsPage()
         case .settings:
             if wide { HStack(alignment: .top, spacing: 18) { budgetCard; syncCard } } else { budgetCard; syncCard }
+            BackupSettings()
         }
     }
     var savingsSummary: some View {

@@ -5,12 +5,20 @@ Aplicativo pessoal de finanças em SwiftUI para macOS 13 ou superior. Inclui or�
 ## Estrutura
 
 - `Sources/`: código SwiftUI do aplicativo.
-- `dist/Jphinance-Mac-1.1.1.zip`: pacote distribuído do app macOS, com ícone, iniciador e uma cópia das fontes usadas pelo iniciador.
+- `dist/Jphinance-Mac-1.1.2.zip`: pacote distribuído do app macOS, com ícone, iniciador e uma cópia das fontes usadas pelo iniciador.
 - `docs/estrutura.md`: responsabilidades dos arquivos e cuidados para atualizar o pacote.
 
 ## Executar
 
-Baixe e descompacte `dist/Jphinance-Mac-1.1.1.zip`. Abra `Jphinance.app` em um Mac com compilador Swift e SDK do macOS instalados. Na primeira execução, o iniciador compila as fontes incluídas em `Jphinance.app/Contents/Resources/Sources`.
+Baixe e descompacte `dist/Jphinance-Mac-1.1.2.zip`. Abra `Jphinance.app` em um Mac com compilador Swift e SDK do macOS instalados. Na primeira execução, o iniciador compila as fontes incluídas em `Jphinance.app/Contents/Resources/Sources`.
+
+## Backup dos dados
+
+Em **Ajustes → Backup dos dados**, exporte um arquivo JSON protegido por senha. Para restaurar, escolha o arquivo, digite a senha e confira a prévia. O mesmo arquivo pode ser usado na versão Mac e no PWA.
+
+A importação preserva os registros atuais em caso de conflito por padrão. É possível escolher a versão do arquivo na prévia. Guarde a senha com segurança para poder abrir o backup.
+
+## Sincronização
 
 O app funciona localmente. Para habilitar a sincronização, configure `JphinanceSyncHost` em `Contents/Resources/NativeInfo.plist` com o domínio do serviço. Não coloque links privados, chaves ou dados financeiros no repositório.
 

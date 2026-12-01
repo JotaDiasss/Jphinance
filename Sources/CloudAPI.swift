@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct CloudVaultRequest: Encodable {
     let p_salt: Data
@@ -14,6 +15,8 @@ struct CloudVault: Codable {
     let nonce: Data?
     let wrapped_key: Data?
 }
+
+private struct AccountKeyReply: Decodable { let key: Data }
 
 struct CloudChange: Codable {
     let version: Int
@@ -60,6 +63,35 @@ struct CloudSession: Codable {
         refresh = reply.refresh_token
         expires = reply.expires_at ?? Date().timeIntervalSince1970 + reply.expires_in
     }
+
+    fileprivate init(_ reply: CloudMFAVerifyReply, previous: CloudSession) {
+        user = previous.user
+        email = previous.email
+        access = reply.access_token
+        refresh = reply.refresh_token
+        expires = reply.expires_at ?? Date().timeIntervalSince1970 + reply.expires_in
+    }
+}
+
+struct CloudFactor: Decodable {
+    let id: String
+    let factor_type: String
+    let status: String
+}
+
+struct CloudEnrollment: Decodable {
+    struct TOTP: Decodable { let qr_code: String; let secret: String; let uri: String }
+    let id: String
+    let totp: TOTP
+}
+
+private struct CloudFactorsReply: Decodable { let factors: [CloudFactor]? }
+private struct CloudChallengeReply: Decodable { let id: String }
+private struct CloudMFAVerifyReply: Decodable {
+    let access_token: String
+    let refresh_token: String
+    let expires_in: Double
+    let expires_at: Double?
 }
 
 private struct AuthFailure: Decodable {
@@ -128,7 +160,7 @@ struct CloudAPI {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(key, forHTTPHeaderField: "apikey")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONEncoder().encode(body)
+        if method != "GET" { request.httpBody = try JSONEncoder().encode(body) }
         let (bytes, response) = try await URLSession.shared.data(for: request, delegate: NoCloudRedirects())
         guard let response = response as? HTTPURLResponse, response.url == url else { throw CloudError.protocolError }
         guard (200...299).contains(response.statusCode) else {
@@ -158,6 +190,26 @@ struct CloudAPI {
 
     func signIn(email: String, password: String) async throws -> CloudSession {
         try await auth("token?grant_type=password", ["email": email, "password": password])
+    }
+
+    func factors(_ token: String) async throws -> [CloudFactor] {
+        let result = try await data("/auth/v1/user", body: [String: String](), token: token, method: "GET")
+        return try JSONDecoder().decode(CloudFactorsReply.self, from: result).factors ?? []
+    }
+
+    func enrollTotp(_ token: String) async throws -> CloudEnrollment {
+        let result = try await data("/auth/v1/factors",
+                                    body: ["factor_type": "totp", "friendly_name": "Jphinance"], token: token)
+        return try JSONDecoder().decode(CloudEnrollment.self, from: result)
+    }
+
+    func verifyTotp(_ session: CloudSession, factor: String, code: String) async throws -> CloudSession {
+        let path = "/auth/v1/factors/" + factor
+        let challengeBytes = try await data(path + "/challenge", body: [String: String](), token: session.access)
+        let challenge = try JSONDecoder().decode(CloudChallengeReply.self, from: challengeBytes)
+        let result = try await data(path + "/verify",
+                                    body: ["challenge_id": challenge.id, "code": code], token: session.access)
+        return CloudSession(try JSONDecoder().decode(CloudMFAVerifyReply.self, from: result), previous: session)
     }
 
     private func verifyEmail(email: String, input: String, recovery: Bool) async throws -> CloudSession {
@@ -208,6 +260,15 @@ struct CloudAPI {
 
     func signOut(_ token: String) async throws {
         _ = try await data("/auth/v1/logout?scope=local", body: [String: String](), token: token)
+    }
+
+    func accountKey(_ token: String, proposed: Data? = nil) async throws -> Data {
+        let proposed = proposed ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let result = try await data("/rest/v1/rpc/jphinance_account_key",
+                                    body: ["p_master": proposed.base64EncodedString()], token: token)
+        let key = try JSONDecoder().decode(AccountKeyReply.self, from: result).key
+        guard key.count == 32 else { throw CloudError.protocolError }
+        return key
     }
 
     func vault(_ token: String, envelope: CloudVaultRequest? = nil) async throws -> CloudVault {

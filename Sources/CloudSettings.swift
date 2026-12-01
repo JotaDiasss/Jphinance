@@ -1,36 +1,13 @@
 import SwiftUI
+import CoreImage.CIFilterBuiltins
 
 struct CloudSettings: View {
     let api: CloudAPI
     @EnvironmentObject private var store: Store
     @State private var sheet: AccountStep?
-    @State private var draft: Draft?
-    @State private var proposal: (code: String, master: Data, request: CloudVaultRequest)?
-    @State private var notice: String?
-
-    private struct Draft {
-        let session: CloudSession
-        var vault: CloudVault
-    }
-
     var body: some View {
         SettingsCard("Conta", icon: "person.crop.circle") {
-            if let draft {
-                Text(draft.session.email).fontWeight(.medium).textSelection(.enabled)
-                if let notice { Text(notice).foregroundStyle(.secondary) }
-                Spacer(minLength: 0)
-                SettingsActions {
-                    Button(draft.vault.status == "setup_required" ? "Criar cofre" : "Desbloquear cofre") {
-                        prepareVault(draft)
-                    }
-                    .buttonStyle(SettingsButtonStyle(primary: true))
-                    Button("Cancelar entrada") {
-                        self.draft = nil
-                        proposal = nil
-                        notice = nil
-                    }
-                }
-            } else if let cloud = store.cloud {
+            if let cloud = store.cloud {
                 Text(cloud.session.email).fontWeight(.medium).textSelection(.enabled)
                 Spacer(minLength: 0)
                 SettingsActions {
@@ -43,7 +20,7 @@ struct CloudSettings: View {
                     }
                 }
             } else {
-                Text("Entre para usar o mesmo cofre no Mac e no iPhone.")
+                Text("Entre para usar os mesmos dados no Mac e no iPhone.")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 SettingsActions {
@@ -56,19 +33,7 @@ struct CloudSettings: View {
             }
         }
         .sheet(item: $sheet) { step in
-            CloudAccountForm(api: api, start: step, email: store.cloud?.session.email ?? "",
-                             recoveryCode: proposal?.code, open: open, finishVault: finishVault)
-        }
-    }
-
-    private func prepareVault(_ draft: Draft) {
-        if draft.vault.status == "setup_required" {
-            do {
-                if proposal == nil { proposal = try CloudKeys.create(user: draft.session.user) }
-                sheet = .createVault
-            } catch { store.message = error.localizedDescription }
-        } else {
-            sheet = .unlock
+            CloudAccountForm(api: api, start: step, email: store.cloud?.session.email ?? "", open: open)
         }
     }
 
@@ -79,39 +44,15 @@ struct CloudSettings: View {
             Task { await store.sync() }
             return
         }
-        let vault = try await api.vault(session.access)
-        guard ["ready", "setup_required"].contains(vault.status) else { throw CloudError.protocolError }
-        notice = nil
-        draft = Draft(session: session, vault: vault)
-    }
-
-    private func finishVault(_ step: AccountStep, code: String) async throws {
-        guard let draft else { throw CloudError.session }
-        let master: Data
-        if step == .createVault {
-            guard let proposal else { throw CloudError.session }
-            let reply = try await api.vault(draft.session.access, envelope: proposal.request)
-            guard reply.status == "ready" else { throw CloudError.protocolError }
-            guard reply.salt == proposal.request.p_salt, reply.nonce == proposal.request.p_nonce,
-                  reply.wrapped_key == proposal.request.p_wrapped_key else {
-                self.draft?.vault = reply
-                self.proposal = nil
-                notice = "Outro aparelho criou o cofre. Use o código dele para desbloquear."
-                return
-            }
-            master = proposal.master
-        } else {
-            master = try CloudKeys.unlock(user: draft.session.user, envelope: draft.vault, code: code)
-        }
-        try store.startCloud(draft.session, master: master)
-        self.draft = nil
-        self.proposal = nil
-        notice = nil
+        let saved = try CloudCredentials.read(origin: api.origin)
+        let master = try await api.accountKey(session.access,
+                                              proposed: saved?.session.user == session.user ? saved?.master : nil)
+        try store.startCloud(session, master: master)
     }
 }
 
 private enum AccountStep: String, Identifiable {
-    case login, signup, confirm, recover, reset, resetComplete, unlock, createVault
+    case login, signup, confirm, recover, reset, resetComplete, mfaEnroll, mfaVerify
 
     var id: String { rawValue }
 
@@ -123,8 +64,8 @@ private enum AccountStep: String, Identifiable {
         case .recover: return "Recuperar senha"
         case .reset: return "Escolha uma nova senha"
         case .resetComplete: return "Senha redefinida"
-        case .unlock: return "Desbloquear cofre"
-        case .createVault: return "Código de recuperação"
+        case .mfaEnroll: return "Configurar Authenticator"
+        case .mfaVerify: return "Código do Authenticator"
         }
     }
 
@@ -135,8 +76,7 @@ private enum AccountStep: String, Identifiable {
         case .confirm, .recover: return "envelope"
         case .reset: return "lock.rotation"
         case .resetComplete: return "checkmark.circle"
-        case .unlock: return "lock.open"
-        case .createVault: return "key"
+        case .mfaEnroll, .mfaVerify: return "lock.shield"
         }
     }
 
@@ -147,17 +87,15 @@ private enum AccountStep: String, Identifiable {
         case .confirm: return "Confirmar e-mail"
         case .recover: return "Enviar e-mail"
         case .reset: return "Salvar nova senha"
-        case .unlock: return "Desbloquear"
-        case .createVault: return "Guardei o código"
+        case .mfaEnroll: return "Ativar e entrar"
+        case .mfaVerify: return "Entrar"
         }
     }
 }
 
 private struct CloudAccountForm: View {
     let api: CloudAPI
-    let recoveryCode: String?
     let open: (CloudSession) async throws -> Void
-    let finishVault: (AccountStep, String) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var step: AccountStep
     @State private var email: String
@@ -166,19 +104,19 @@ private struct CloudAccountForm: View {
     @State private var code = ""
     @State private var sentVerificationEmail = false
     @State private var recoveryProof: CloudSession?
+    @State private var pendingSession: CloudSession?
+    @State private var factorID: String?
+    @State private var enrollment: CloudEnrollment?
     @State private var working = false
     @State private var error: String?
     @FocusState private var focus: Field?
 
     private enum Field: Hashable { case email, password, confirmation, code }
 
-    init(api: CloudAPI, start: AccountStep, email: String, recoveryCode: String?,
-         open: @escaping (CloudSession) async throws -> Void,
-         finishVault: @escaping (AccountStep, String) async throws -> Void) {
+    init(api: CloudAPI, start: AccountStep, email: String,
+         open: @escaping (CloudSession) async throws -> Void) {
         self.api = api
-        self.recoveryCode = recoveryCode
         self.open = open
-        self.finishVault = finishVault
         _step = State(initialValue: start)
         _email = State(initialValue: email)
     }
@@ -196,15 +134,14 @@ private struct CloudAccountForm: View {
         case .recover: return emailIsValid
         case .reset: return emailIsValid && passwordIsValid && (recoveryProof != nil || !proofText.isEmpty)
         case .resetComplete: return true
-        case .unlock: return !proofText.isEmpty
-        case .createVault: return recoveryCode != nil
+        case .mfaEnroll, .mfaVerify: return proofText.count == 6 && proofText.allSatisfy(\.isNumber)
         }
     }
 
     private var subtitle: String {
         switch step {
-        case .login: return "Abra seu cofre e continue de onde parou."
-        case .signup: return "Use seu e-mail para criar um cofre que você possa abrir nos dois aparelhos."
+        case .login: return "Entre com sua senha e o código do Authenticator."
+        case .signup: return "Crie uma conta para usar seus dados no Mac e no iPhone."
         case .confirm:
             return sentVerificationEmail
                 ? "Se a conta for nova, você receberá um e-mail em \(emailAddress). Clique em ‘Confirm email address’, volte aqui e entre. Se já confirmou a conta, nenhum novo e-mail será enviado; escolha ‘Já confirmei meu e-mail’ e use a senha do primeiro cadastro."
@@ -215,8 +152,8 @@ private struct CloudAccountForm: View {
                 ? "Se \(emailAddress) estiver cadastrado, você receberá o e-mail de recuperação."
                 : "E-mail verificado. Agora você pode salvar a nova senha."
         case .resetComplete: return "Entre com a nova senha para abrir sua conta."
-        case .unlock: return "Digite o código que guardou quando criou o cofre."
-        case .createVault: return "Guarde este código. Você vai precisar dele para abrir o cofre em outro aparelho."
+        case .mfaEnroll: return "Escaneie o QR code ou digite a chave no Authenticator. Depois, informe o código de 6 dígitos."
+        case .mfaVerify: return "Digite o código de 6 dígitos exibido no seu Authenticator."
         }
     }
 
@@ -282,20 +219,25 @@ private struct CloudAccountForm: View {
         case .reset:
             if recoveryProof == nil { emailProofField }
             newPasswordFields
-        case .unlock:
-            AccountInput("Código de recuperação do cofre") {
-                SecureField("JP1-…", text: $code)
-                    .accessibilityLabel("Código de recuperação do cofre")
-                    .focused($focus, equals: .code)
-            }
-        case .createVault:
-            if let recoveryCode {
-                Text(recoveryCode)
-                    .font(.system(.body, design: .monospaced))
+        case .mfaEnroll, .mfaVerify:
+            if step == .mfaEnroll, let enrollment {
+                if let qr = totpQR(enrollment.totp.uri) {
+                    Image(decorative: qr, scale: 1)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 180, height: 180)
+                        .padding(10)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("QR code do Authenticator")
+                }
+                Text("Chave: " + enrollment.totp.secret)
+                    .font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+            }
+            AccountInput("Código de 6 dígitos") {
+                TextField("000000", text: $code)
+                    .focused($focus, equals: .code)
             }
         case .resetComplete:
             EmptyView()
@@ -370,8 +312,8 @@ private struct CloudAccountForm: View {
         case .login, .signup, .recover: focus = .email
         case .confirm: focus = sentVerificationEmail ? .code : .email
         case .reset: focus = recoveryProof != nil ? .password : .code
-        case .unlock: focus = .code
-        case .resetComplete, .createVault: focus = nil
+        case .mfaEnroll, .mfaVerify: focus = .code
+        case .resetComplete: focus = nil
         }
     }
 
@@ -384,6 +326,30 @@ private struct CloudAccountForm: View {
         step = next
     }
 
+    private func prepareMfa(_ session: CloudSession) async throws {
+        let factors = try await api.factors(session.access)
+        pendingSession = session
+        if let verified = factors.first(where: { $0.factor_type == "totp" && $0.status == "verified" }) {
+            factorID = verified.id
+            code = ""
+            step = .mfaVerify
+        } else {
+            let newFactor = try await api.enrollTotp(session.access)
+            enrollment = newFactor
+            factorID = newFactor.id
+            code = ""
+            step = .mfaEnroll
+        }
+    }
+
+    private func totpQR(_ uri: String) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(uri.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        return CIContext().createCGImage(output, from: output.extent)
+    }
+
     private func submit() {
         guard canSubmit, !working else { return }
         working = true
@@ -393,16 +359,14 @@ private struct CloudAccountForm: View {
             do {
                 switch step {
                 case .login:
-                    try await open(api.signIn(email: emailAddress, password: password))
-                    dismiss()
+                    try await prepareMfa(api.signIn(email: emailAddress, password: password))
                 case .signup:
                     try await api.signUp(email: emailAddress, password: password)
                     email = emailAddress
                     sentVerificationEmail = true
                     go(to: .confirm)
                 case .confirm:
-                    try await open(api.confirm(email: emailAddress, token: proofText))
-                    dismiss()
+                    try await prepareMfa(api.confirm(email: emailAddress, token: proofText))
                 case .recover:
                     try await api.recover(email: emailAddress)
                     email = emailAddress
@@ -424,8 +388,9 @@ private struct CloudAccountForm: View {
                     go(to: .resetComplete)
                 case .resetComplete:
                     go(to: .login)
-                case .unlock, .createVault:
-                    try await finishVault(step, proofText)
+                case .mfaEnroll, .mfaVerify:
+                    guard let pendingSession, let factorID else { throw CloudError.session }
+                    try await open(api.verifyTotp(pendingSession, factor: factorID, code: proofText))
                     dismiss()
                 }
             } catch {

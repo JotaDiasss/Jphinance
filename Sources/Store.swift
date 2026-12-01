@@ -31,6 +31,8 @@ enum KeyStore {
     @Published var status = "Somente neste aparelho"
     @Published var message: String?
     @Published private(set) var connected = false
+    @Published private(set) var cloud: CloudSync?
+    let cloudAPI = CloudAPI.bundled()
     private let file: URL
     private let device = UUID().uuidString
     private var key: Data?
@@ -57,6 +59,61 @@ enum KeyStore {
             catch { failedLoad = true; message = "Não foi possível abrir os dados salvos." }
         }
         if connected { status = "Aguardando sincronização" }
+        if let api = cloudAPI {
+            do {
+                if let credentials = try CloudCredentials.read(origin: api.origin) {
+                    try openCloud(credentials, remember: false)
+                }
+            } catch {
+                message = "Não foi possível abrir os dados da conta neste aparelho."
+            }
+        }
+    }
+
+    private func openCloud(_ credentials: CloudCredentials, remember: Bool) throws {
+        guard let api = cloudAPI else { throw CloudError.configuration }
+        let cacheURL = file.deletingLastPathComponent().appendingPathComponent("cloud.sqlite3")
+        let account = try CloudSync(api: api, credentials: credentials, file: cacheURL)
+        if remember { try credentials.save(origin: api.origin) }
+        account.onRows = { [weak self, weak account] rows in
+            if let self, self.cloud === account { self.rows = rows }
+        }
+        rows = account.state.rows()
+        cloud = account
+        status = "Aguardando sincronização"
+    }
+
+    func startCloud(_ session: CloudSession, master: Data) throws {
+        try openCloud(CloudCredentials(session: session, master: master), remember: true)
+        Task { await sync() }
+    }
+
+    func endCloud() async throws {
+        guard let cloud, let api = cloudAPI else { return }
+        try cloud.stop()
+        self.cloud = nil
+        do {
+            rows = FileManager.default.fileExists(atPath: file.path)
+                ? try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file)) : [:]
+            failedLoad = false
+        } catch {
+            rows = [:]
+            failedLoad = true
+            message = "Não foi possível abrir os dados locais."
+        }
+        status = connected ? "Aguardando sincronização" : "Somente neste aparelho"
+        try? await api.signOut(cloud.session.access)
+    }
+
+    func copyLocalToCloud() async throws -> Int {
+        guard let cloud, !cloud.syncing else { throw CloudError.protocolError }
+        try await cloud.synchronize()
+        guard self.cloud === cloud, !failedLoad else { throw CloudError.storage }
+        let local = FileManager.default.fileExists(atPath: file.path)
+            ? try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file)) : [:]
+        let count = try cloud.copyLocal(local)
+        Task { await sync() }
+        return count
     }
     private var expenses: [Expense] {
         rows.values.compactMap { entry in
@@ -123,7 +180,8 @@ enum KeyStore {
     }
     var budget: Int { if case let .budget(v)? = rows["budget"]?.value { return v }; return 0 }
     var goal: Goal? { if case let .goal(v)? = rows["goal"]?.value { return v }; return nil }
-    private func persist(_ next: Ledger) throws {
+    private func persist(_ next: Ledger, delta: Int? = nil) throws {
+        if let cloud { try cloud.replaceRows(next, delta: delta); return }
         guard !failedLoad else { throw StoreError.storage }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(next)
@@ -134,26 +192,26 @@ enum KeyStore {
         #endif
         rows = next
     }
-    @discardableResult func set(_ id: String, _ value: Content) -> Bool {
-        set([(id, value)])
+    @discardableResult func set(_ id: String, _ value: Content, delta: Int? = nil) -> Bool {
+        set([(id, value)], delta: delta)
     }
-    @discardableResult func set(_ changes: [(String, Content)]) -> Bool {
+    @discardableResult func set(_ changes: [(String, Content)], delta: Int? = nil) -> Bool {
         var next = rows
         var clock = rows.values.map { $0.clock }.max() ?? 0
         for (id, value) in changes {
             clock += 1
             next[id] = Entry(clock: clock, device: device, value: value)
         }
-        do { try persist(next); Task { await sync() }; return true }
+        do { try persist(next, delta: delta); Task { await sync() }; return true }
         catch { message = "Não foi possível salvar a alteração neste aparelho."; return false }
     }
     func backupSnapshot() throws -> Ledger {
-        guard !failedLoad else { throw BackupError.unavailable }
+        guard !failedLoad || cloud != nil else { throw BackupError.unavailable }
         return rows
     }
 
     func importBackup(_ backup: Ledger, expected: BackupPlan, useBackup: Bool) throws -> Int {
-        guard !failedLoad else { throw BackupError.unavailable }
+        guard !failedLoad || cloud != nil else { throw BackupError.unavailable }
         let plan = BackupPlan(local: rows, backup: backup)
         guard plan == expected else { throw BackupError.changed }
         let changes = plan.changes(useBackup: useBackup)
@@ -187,7 +245,7 @@ enum KeyStore {
         return try JSONDecoder().decode(Reply.self, from: data)
     }
     func pair(_ text: String) async -> Bool {
-        guard !pairing else { return false }
+        guard !pairing, cloud == nil else { return false }
         pairing = true
         defer { pairing = false }
         while syncing {
@@ -224,6 +282,27 @@ enum KeyStore {
         } catch { message = "Não foi possível conectar. Confira o link e a internet."; return false }
     }
     func sync() async {
+        if let cloud {
+            guard !cloud.syncing else { return }
+            status = "Sincronizando…"
+            do {
+                try await cloud.synchronize()
+                guard self.cloud === cloud else { return }
+                if cloud.state.queue.contains(where: { $0.conflict != nil }) {
+                    status = "Alterações para revisar"
+                } else {
+                    status = cloud.state.queue.isEmpty ? "Sincronizado" : "Sincronização pendente"
+                }
+            } catch {
+                guard self.cloud === cloud else { return }
+                if case CloudError.http(401) = error {
+                    status = "Entre novamente na sua conta."
+                } else {
+                    status = "Salvo no aparelho · sincronização pendente"
+                }
+            }
+            return
+        }
         guard let key, !failedLoad, !pairing else { return }
         if syncing { pending = true; return }
         syncing = true; defer { syncing = false }
@@ -243,6 +322,7 @@ enum KeyStore {
                 let combined = rows.merging(other) { a, b in
                     a.clock == b.clock ? (a.device >= b.device ? a : b) : (a.clock > b.clock ? a : b)
                 }
+                guard cloud == nil else { return }
                 if combined != rows { try persist(combined) }
                 if combined != other {
                     let sealed = try AES.GCM.seal(JSONEncoder().encode(combined), using: aes)
@@ -251,8 +331,10 @@ enum KeyStore {
                     if result.conflict == true { pending = true }
                     else if result.rev != rev + 1 { throw StoreError.invalid }
                 }
-            } while pending && !Task.isCancelled
-            status = "Sincronizado"
-        } catch { status = "Salvo localmente · sincronização pendente" }
+            } while pending && !Task.isCancelled && cloud == nil
+            if cloud == nil { status = "Sincronizado" }
+        } catch {
+            if cloud == nil { status = "Salvo localmente · sincronização pendente" }
+        }
     }
 }

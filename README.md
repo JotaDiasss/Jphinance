@@ -23,3 +23,9 @@ A importação preserva os registros atuais em caso de conflito por padrão. É 
 O app funciona localmente. Para habilitar a sincronização, configure `JphinanceSyncHost` em `Contents/Resources/NativeInfo.plist` com o domínio do serviço. Não coloque links privados, chaves ou dados financeiros no repositório.
 
 O aplicativo para iPhone é mantido em [Jphinance-PWA](https://github.com/JotaDiasss/Jphinance-PWA).
+
+## Conta e sincronização
+
+O Mac usa o mesmo Supabase do PWA. O código lê `JphinanceSupabaseURL` e `JphinanceSupabasePublishableKey` dos metadados do app. Para empacotar a versão configurada, execute `bash scripts/package-mac.sh <versão> <build> <arquivo.zip>` com `JPHINANCE_SUPABASE_URL` e `JPHINANCE_SUPABASE_PUBLISHABLE_KEY` no ambiente.
+
+Nos Ajustes, a conta guarda a sessão e a chave no Acesso às Chaves. A fila e o livro da conta ficam no SQLite local. Use **Copiar dados locais** para levar à conta os registros do modo local que ainda faltarem. Guarde o código de recuperação para desbloquear o cofre em outro aparelho.

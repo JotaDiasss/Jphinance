@@ -123,6 +123,31 @@ struct Entry: Codable, Equatable {
     var value: Content
 }
 typealias Ledger = [String: Entry]
+
+// Existing clients preserve integer ledger entries; only the exact key "budget" is the monthly budget.
+// Each deposit has its own key so concurrent deposits merge independently.
+struct SavingsDeposit: Identifiable {
+    let id: String
+    let box: String
+    let day: Int
+    let cents: Int
+
+    static func key(box: String, date: Date) -> String {
+        let name = Data(box.precomposedStringWithCanonicalMapping.utf8).base64EncodedString()
+        return "savings.v1:\(UUID().uuidString):\(BookDate.stamp(date)):\(name)"
+    }
+
+    init?(key: String, entry: Entry) {
+        guard key.hasPrefix("savings.v1:"), case .budget(let amount) = entry.value, amount != 0 else { return nil }
+        let parts = key.split(separator: ":")
+        guard parts.count == 4, UUID(uuidString: String(parts[1])) != nil,
+              let day = Int(parts[2]), (1...12).contains(day / 100 % 100), (1...31).contains(day % 100),
+              let bytes = Data(base64Encoded: String(parts[3])), let name = String(data: bytes, encoding: .utf8),
+              !name.isEmpty else { return nil }
+        self.id = key; self.box = name; self.day = day; self.cents = amount
+    }
+}
+
 func money(_ cents: Int) -> String {
     let reais: Double = Double(cents) / 100.0
     let style = FloatingPointFormatStyle<Double>.Currency(code: "BRL", locale: Locale(identifier: "pt_BR"))

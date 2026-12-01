@@ -8,11 +8,11 @@ struct BackupSettings: View {
     @State private var operation: BackupOperation?
 
     var body: some View {
-        Panel {
-            Label("Backup dos dados", systemImage: "externaldrive").font(.title3.bold())
-            Text("Salve ou restaure seus dados com um arquivo protegido por senha, compatível com o Mac e o PWA.")
+        SettingsCard("Backup dos dados", icon: "externaldrive") {
+            Text("Salve ou restaure seus dados em um arquivo protegido por senha que abre no Mac e no PWA.")
                 .foregroundStyle(.secondary)
-            HStack {
+            Spacer(minLength: 0)
+            SettingsActions {
                 Button("Exportar backup") { operation = .export }
                 Button("Importar backup") { choosingFile = true }
             }

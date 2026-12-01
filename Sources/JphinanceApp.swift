@@ -279,8 +279,7 @@ struct Dashboard: View {
         case .savings:
             SavingsPage()
         case .settings:
-            if wide { HStack(alignment: .top, spacing: 18) { budgetCard; syncCard } } else { budgetCard; syncCard }
-            BackupSettings()
+            settings(wide: wide)
         }
     }
     var savingsSummary: some View {
@@ -491,25 +490,79 @@ struct Dashboard: View {
             }
         }
     }
-    var budgetCard: some View {
-        Panel { metric("Orçamento mensal", money(store.budget)); Button("Editar orçamento") { editor = .budget } }
-    }
-    @State private var changingSyncLink = false
-    var syncCard: some View {
-        Panel { Label("Sincronização", systemImage: "arrow.triangle.2.circlepath").font(.title3.bold())
-            Text(store.status)
-            if store.connected {
-                Button("Sincronizar agora") { Task { await store.sync() } }.disabled(pairing)
-                if !changingSyncLink {
-                    Button("Trocar link de sync") { changingSyncLink = true }
+    @ViewBuilder private func settings(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let api = store.cloudAPI {
+                settingsRow(wide: wide) {
+                    CloudSettings(api: api)
+                    BackupSettings()
                 }
             }
-            if !store.connected || changingSyncLink {
-                Text(store.connected ? "Cole o novo link privado. Os dados locais serão sincronizados com esse destino." : "Cole o mesmo link privado nos três aparelhos.").foregroundStyle(.secondary)
-                SecureField("Link privado", text: $link).textFieldStyle(.roundedBorder)
-                Button(pairing ? "Conectando…" : "Conectar") { pairing = true; Task { if await store.pair(link) { link = ""; changingSyncLink = false }; pairing = false } }.disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pairing)
-                if store.connected {
-                    Button("Cancelar") { changingSyncLink = false; link = "" }.disabled(pairing)
+            settingsRow(wide: wide) {
+                budgetCard
+                syncCard
+            }
+            if store.cloudAPI == nil { BackupSettings() }
+        }
+    }
+
+    private func settingsRow<Content: View>(
+        wide: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
+        let layout = wide
+            ? AnyLayout(EqualHeightColumns(spacing: 16))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+        return layout { content() }
+    }
+
+    private var budgetCard: some View {
+        SettingsCard("Orçamento mensal", icon: "wallet.pass") {
+            Text(money(store.budget))
+                .font(.system(size: 29, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .accessibilityLabel("Orçamento de " + money(store.budget))
+            Spacer(minLength: 0)
+            SettingsActions {
+                Button("Editar orçamento") { editor = .budget }
+            }
+        }
+    }
+
+    @State private var changingSyncLink = false
+
+    private var syncCard: some View {
+        SettingsCard("Sincronização", icon: "arrow.triangle.2.circlepath") {
+            if let cloud = store.cloud {
+                CloudSyncSettings(cloud: cloud)
+            } else {
+                Text(store.status).foregroundStyle(.secondary)
+                if !store.connected || changingSyncLink {
+                    Text("Use o mesmo link privado nos aparelhos que deseja conectar.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    SecureField("Link privado", text: $link).textFieldStyle(.roundedBorder)
+                }
+                Spacer(minLength: 0)
+                SettingsActions {
+                    if !store.connected || changingSyncLink {
+                        Button(pairing ? "Conectando…" : "Conectar") {
+                            pairing = true
+                            Task {
+                                defer { pairing = false }
+                                if await store.pair(link) {
+                                    link = ""
+                                    changingSyncLink = false
+                                }
+                            }
+                        }
+                        .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pairing)
+                        if store.connected {
+                            Button("Cancelar") { changingSyncLink = false; link = "" }.disabled(pairing)
+                        }
+                    } else {
+                        Button("Sincronizar agora") { Task { await store.sync() } }
+                        Button("Trocar link privado") { changingSyncLink = true }
+                    }
                 }
             }
         }

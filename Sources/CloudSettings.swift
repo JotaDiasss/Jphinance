@@ -304,7 +304,7 @@ private struct CloudAccountForm: View {
 
     private var emailField: some View {
         AccountInput("E-mail") {
-            TextField("voce@exemplo.com", text: $email)
+            TextField("", text: $email, prompt: Text("voce@exemplo.com").foregroundColor(.secondary))
                 .accessibilityLabel("E-mail")
                 .focused($focus, equals: .email)
         }

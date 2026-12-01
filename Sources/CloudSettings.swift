@@ -207,7 +207,7 @@ private struct CloudAccountForm: View {
         case .signup: return "Use seu e-mail para criar um cofre que você possa abrir nos dois aparelhos."
         case .confirm:
             return sentVerificationEmail
-                ? "Abra o e-mail enviado para \(emailAddress) e clique em ‘Confirm email address’. O PWA pode abrir; isso confirma a conta também para o Mac. Depois volte aqui e escolha ‘Já confirmei meu e-mail’ para entrar."
+                ? "Se a conta for nova, você receberá um e-mail em \(emailAddress). Clique em ‘Confirm email address’, volte aqui e entre. Se já confirmou a conta, nenhum novo e-mail será enviado; escolha ‘Já confirmei meu e-mail’ e use a senha do primeiro cadastro."
                 : "Se você já clicou no botão do e-mail, escolha ‘Já confirmei meu e-mail’ e entre com sua senha."
         case .recover: return "Informe o e-mail da conta para pedir um link ou código de recuperação."
         case .reset:

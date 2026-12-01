@@ -3,11 +3,12 @@ import AppKit
 
 @main @MainActor struct JphinanceApp: App {
     @StateObject private var store = Store()
+    @AppStorage("jphinance.theme") private var theme = "light"
     var body: some Scene {
         WindowGroup("Jphinance") {
             Dashboard().environmentObject(store)
                 .environment(\.locale, Locale(identifier: "pt_BR"))
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(theme == "dark" ? .dark : .light)
                 .tint(.mintLeaf)
                 #if os(macOS)
                 .frame(minWidth: 550, minHeight: 460)
@@ -16,15 +17,24 @@ import AppKit
     }
 }
 extension Color {
-    static let mintLeaf = Color(red: 0.41, green: 0.75, blue: 0.56)
+    static let mintLeaf = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.63, green: 0.94, blue: 0.78, alpha: 1)
+            : NSColor(red: 0, green: 0.42, blue: 0.235, alpha: 1)
+    })
     static let pine = Color(red: 0.085, green: 0.205, blue: 0.145)
-    static let carbon = Color(red: 0.038, green: 0.049, blue: 0.045)
+    static let carbon = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.038, green: 0.049, blue: 0.045, alpha: 1)
+            : .white
+    })
 }
 struct FinanceButtonStyle: ButtonStyle {
     enum Appearance { case standard, primary, navigation }
     let appearance: Appearance
     init(appearance: Appearance = .standard) { self.appearance = appearance }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
@@ -32,7 +42,7 @@ struct FinanceButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: 14, weight: .semibold))
                 .labelStyle(.titleAndIcon)
-                .foregroundStyle(Color.carbon)
+                .foregroundStyle(colorScheme == .dark ? Color.carbon : .white)
                 .padding(.horizontal, 16).frame(minHeight: 34)
                 .background(hovering && enabled ? Color(red: 0.50, green: 0.80, blue: 0.62) : Color.mintLeaf, in: Capsule())
                 .contentShape(Capsule())
@@ -43,7 +53,7 @@ struct FinanceButtonStyle: ButtonStyle {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
         } else {
             let navigation = appearance == .navigation
-            let fill: Color = navigation ? .clear : .white.opacity(0.09)
+            let fill: Color = navigation ? .clear : Color.primary.opacity(0.09)
             configuration.label
                 .padding(.horizontal, navigation ? 0 : 10)
                 .padding(.vertical, navigation ? 0 : 5)
@@ -86,10 +96,14 @@ enum Editor: Identifiable {
 struct FinanceGlass: View {
     let radius: CGFloat
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return ZStack {
-            if reduceTransparency {
+            if colorScheme == .light {
+                shape.fill(Color.white)
+                shape.strokeBorder(Color(red: 0.83, green: 0.90, blue: 0.85), lineWidth: 1)
+            } else if reduceTransparency {
                 shape.fill(Color(red: 0.095, green: 0.14, blue: 0.12))
             } else {
                 shape.fill(.ultraThinMaterial)
@@ -151,6 +165,8 @@ struct Dashboard: View {
     @EnvironmentObject var store: Store
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("jphinance.theme") private var theme = "light"
+    @Environment(\.colorScheme) private var colorScheme
     @State private var forward = true
     @State private var page = Page.home
     @State private var editor: Editor?
@@ -189,8 +205,8 @@ struct Dashboard: View {
             let rail = geo.size.width >= 980
             ZStack {
                 Color.carbon.ignoresSafeArea()
-                RadialGradient(colors: [Color.mintLeaf.opacity(0.075), Color.pine.opacity(0.28), .clear], center: .topTrailing, startRadius: 10, endRadius: 610).ignoresSafeArea()
-                RadialGradient(colors: [Color.pine.opacity(0.36), .clear], center: .bottomLeading, startRadius: 15, endRadius: 460).ignoresSafeArea()
+                RadialGradient(colors: [Color.mintLeaf.opacity(colorScheme == .light ? 0.045 : 0.075), Color.pine.opacity(colorScheme == .light ? 0.035 : 0.28), .clear], center: .topTrailing, startRadius: 10, endRadius: 610).ignoresSafeArea()
+                RadialGradient(colors: [Color.pine.opacity(colorScheme == .light ? 0.025 : 0.36), .clear], center: .bottomLeading, startRadius: 15, endRadius: 460).ignoresSafeArea()
                 HStack(alignment: .top, spacing: 0) {
                     if rail {
                         VStack(alignment: .leading, spacing: 24) {
@@ -259,7 +275,7 @@ struct Dashboard: View {
             }.frame(maxWidth: .infinity, minHeight: 43, alignment: tall ? .center : .leading)
             .padding(.horizontal, tall ? 1 : 10)
             .background(page == item ? Color.mintLeaf.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 16))
-            .foregroundStyle(page == item ? Color.mintLeaf : .white.opacity(0.75))
+            .foregroundStyle(page == item ? Color.mintLeaf : Color.primary.opacity(0.75))
         }.buttonStyle(FinanceButtonStyle(appearance: .navigation))
     }
     @ViewBuilder func content(wide: Bool) -> some View {
@@ -292,7 +308,7 @@ struct Dashboard: View {
             ProgressView(value: min(1, Double(spent)/Double(max(1,store.budget)))).tint(.mintLeaf)
             HStack { metric("Orçamento", money(store.budget)); Spacer(); metric("Gastos", money(spent)) }
             Button("Ajustar orçamento") { editor = .budget }
-        }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        }.foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack(alignment: .topTrailing) {
                 LinearGradient(colors: [Color.pine, Color(red: 0.13, green: 0.275, blue: 0.185), Color.pine], startPoint: .bottomLeading, endPoint: .topTrailing)
@@ -492,6 +508,15 @@ struct Dashboard: View {
     }
     @ViewBuilder private func settings(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
+            SettingsCard("Aparência", icon: "paintpalette") {
+                Text("Escolha a paleta do aplicativo.").foregroundStyle(.secondary)
+                SettingsActions {
+                    Button("Branco e verde") { theme = "light" }
+                        .buttonStyle(SettingsButtonStyle(primary: theme == "light"))
+                    Button("Escuro e verde") { theme = "dark" }
+                        .buttonStyle(SettingsButtonStyle(primary: theme == "dark"))
+                }
+            }
             if let api = store.cloudAPI {
                 settingsRow(wide: wide) {
                     CloudSettings(api: api)

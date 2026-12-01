@@ -31,6 +31,8 @@ trap 'rm -rf "$stage"' EXIT
 ditto -x -k "$root/dist/Jphinance-Mac-1.1.2.zip" "$stage"
 bundle="$stage/Jphinance.app/Contents"
 cp "$root"/Sources/*.swift "$bundle/Resources/Sources/"
+cp "$root/assets/Jphinance-white.icns" "$bundle/Resources/Jphinance.icns"
+cp "$root/assets/Jphinance-transparent.png" "$bundle/Resources/JPCoin.png"
 for info in "$bundle/Info.plist" "$bundle/Resources/NativeInfo.plist"; do
     plutil -replace CFBundleShortVersionString -string "$version" "$info"
     plutil -replace CFBundleVersion -string "$build" "$info"

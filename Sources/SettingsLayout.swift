@@ -45,6 +45,7 @@ struct SettingsActions<Content: View>: View {
 struct SettingsButtonStyle: ButtonStyle {
     var primary = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -52,17 +53,17 @@ struct SettingsButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .multilineTextAlignment(.center)
             .lineLimit(2)
-            .foregroundStyle(primary ? Color.carbon : Color.primary)
+            .foregroundStyle(primary ? (colorScheme == .dark ? Color.carbon : .white) : Color.primary)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .frame(height: 38)
             .background(
-                primary ? Color.mintLeaf : Color.white.opacity(hovering ? 0.13 : 0.07),
+                primary ? Color.mintLeaf : Color.primary.opacity(hovering ? 0.13 : 0.07),
                 in: RoundedRectangle(cornerRadius: 9)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(Color.white.opacity(!primary && hovering ? 0.16 : 0.07))
+                    .strokeBorder(Color.primary.opacity(!primary && hovering ? 0.16 : 0.07))
                     .allowsHitTesting(false)
             }
             .contentShape(RoundedRectangle(cornerRadius: 9))

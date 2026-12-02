@@ -33,7 +33,7 @@ struct SettingsActions<Content: View>: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(maximum: 190), spacing: 8), count: 2),
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 145, maximum: 190), spacing: 8), count: 2),
                   alignment: .leading, spacing: 8) {
             content
         }

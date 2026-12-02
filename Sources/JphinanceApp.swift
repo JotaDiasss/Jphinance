@@ -8,7 +8,8 @@ import AppKit
         WindowGroup("Jphinance") {
             Dashboard().environmentObject(store)
                 .environment(\.locale, Locale(identifier: "pt_BR"))
-                .preferredColorScheme(theme == "dark" ? .dark : .light)
+                .preferredColorScheme(AppTheme.isDark(theme) ? .dark : .light)
+                .id(theme)
                 .tint(.mintLeaf)
                 #if os(macOS)
                 .frame(minWidth: 550, minHeight: 460)
@@ -16,18 +17,90 @@ import AppKit
         }
     }
 }
+enum AppTheme: String, CaseIterable {
+    case light, dark, terracottaLight, terracottaDark, amethystLight, amethystDark, sandOlive, coffeeCopper, petroleumIce
+
+    var title: String {
+        switch self {
+        case .light: "Branco e verde"
+        case .dark: "Escuro e verde"
+        case .terracottaLight: "Terracota claro"
+        case .terracottaDark: "Terracota escuro"
+        case .amethystLight: "Ametista claro"
+        case .amethystDark: "Ametista escuro"
+        case .sandOlive: "Areia e oliva"
+        case .coffeeCopper: "Café e cobre"
+        case .petroleumIce: "Azul petróleo e gelo"
+        }
+    }
+
+    var dark: Bool { self == .dark || self == .terracottaDark || self == .amethystDark || self == .coffeeCopper }
+    static func isDark(_ value: String) -> Bool { AppTheme(rawValue: value)?.dark ?? false }
+    static var current: AppTheme { AppTheme(rawValue: UserDefaults.standard.string(forKey: "jphinance.theme") ?? "light") ?? .light }
+
+    var background: String {
+        switch self {
+        case .light: "#FFFFFF"; case .dark: "#0A0D0B"
+        case .terracottaLight: "#FAF6F0"; case .terracottaDark: "#171412"
+        case .amethystLight: "#F8F6FC"; case .amethystDark: "#17131F"
+        case .sandOlive: "#F3EFDF"; case .coffeeCopper: "#1E1917"
+        case .petroleumIce: "#EEF5F4"
+        }
+    }
+    var panel: String {
+        switch self {
+        case .light: "#FFFFFF"; case .dark: "#1C1E1D"
+        case .terracottaLight: "#FFFCF8"; case .terracottaDark: "#25201D"
+        case .amethystLight: "#FFFFFF"; case .amethystDark: "#241D30"
+        case .sandOlive: "#FFFCF3"; case .coffeeCopper: "#302723"
+        case .petroleumIce: "#FFFFFF"
+        }
+    }
+    var accent: String {
+        switch self {
+        case .light: "#006B3C"; case .dark: "#A1EFC7"
+        case .terracottaLight: "#B85C38"; case .terracottaDark: "#E08A55"
+        case .amethystLight: "#6843A6"; case .amethystDark: "#B99AF2"
+        case .sandOlive: "#667744"; case .coffeeCopper: "#BC7955"
+        case .petroleumIce: "#17646C"
+        }
+    }
+    var hero: String {
+        switch self {
+        case .light, .dark: "#153425"
+        case .terracottaLight, .terracottaDark: "#753D2C"
+        case .amethystLight, .amethystDark: "#4F3474"
+        case .sandOlive: "#4A5B37"
+        case .coffeeCopper: "#68452F"
+        case .petroleumIce: "#174E56"
+        }
+    }
+    var border: String {
+        switch self {
+        case .light: "#DCE8DF"; case .dark: "#353B37"
+        case .terracottaLight: "#EADDD3"; case .terracottaDark: "#493A34"
+        case .amethystLight: "#E7DFF0"; case .amethystDark: "#4A3D58"
+        case .sandOlive: "#DDDCC7"; case .coffeeCopper: "#57453A"
+        case .petroleumIce: "#D7E6E6"
+        }
+    }
+}
+
 extension Color {
-    static let mintLeaf = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.63, green: 0.94, blue: 0.78, alpha: 1)
-            : NSColor(red: 0, green: 0.42, blue: 0.235, alpha: 1)
-    })
-    static let pine = Color(red: 0.085, green: 0.205, blue: 0.145)
-    static let carbon = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.038, green: 0.049, blue: 0.045, alpha: 1)
-            : .white
-    })
+    private static func palette(_ key: KeyPath<AppTheme, String>) -> Color {
+        Color(nsColor: NSColor(name: nil) { _ in
+            let hex = AppTheme.current[keyPath: key].dropFirst()
+            let number = Int(hex, radix: 16) ?? 0
+            return NSColor(red: CGFloat((number >> 16) & 255) / 255,
+                           green: CGFloat((number >> 8) & 255) / 255,
+                           blue: CGFloat(number & 255) / 255, alpha: 1)
+        })
+    }
+    static let mintLeaf = palette(\.accent)
+    static let pine = palette(\.hero)
+    static let carbon = palette(\.background)
+    static let themePanel = palette(\.panel)
+    static let themeBorder = palette(\.border)
 }
 struct FinanceButtonStyle: ButtonStyle {
     enum Appearance { case standard, primary, navigation }
@@ -44,7 +117,7 @@ struct FinanceButtonStyle: ButtonStyle {
                 .labelStyle(.titleAndIcon)
                 .foregroundStyle(colorScheme == .dark ? Color.carbon : .white)
                 .padding(.horizontal, 16).frame(minHeight: 34)
-                .background(hovering && enabled ? Color(red: 0.50, green: 0.80, blue: 0.62) : Color.mintLeaf, in: Capsule())
+                .background(hovering && enabled ? Color.mintLeaf.opacity(0.82) : Color.mintLeaf, in: Capsule())
                 .contentShape(Capsule())
                 .onHover { hovering = $0 }
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
@@ -100,23 +173,8 @@ struct FinanceGlass: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return ZStack {
-            if colorScheme == .light {
-                shape.fill(Color.white)
-                shape.strokeBorder(Color(red: 0.83, green: 0.90, blue: 0.85), lineWidth: 1)
-            } else if reduceTransparency {
-                shape.fill(Color(red: 0.095, green: 0.14, blue: 0.12))
-            } else {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(Color.carbon.opacity(0.35))
-                shape.fill(LinearGradient(stops: [
-                    .init(color: Color.white.opacity(0.042), location: 0),
-                    .init(color: Color.mintLeaf.opacity(0.022), location: 0.28),
-                    .init(color: Color.carbon.opacity(0.065), location: 0.65),
-                    .init(color: Color.mintLeaf.opacity(0.025), location: 1)
-                ], startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.055), Color.mintLeaf.opacity(0.095)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            shape.fill(Color.themePanel)
+            shape.strokeBorder(Color.themeBorder, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.10), radius: 4, x: 0, y: 4)
         .allowsHitTesting(false).accessibilityHidden(true)
@@ -311,7 +369,7 @@ struct Dashboard: View {
         }.foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack(alignment: .topTrailing) {
-                LinearGradient(colors: [Color.pine, Color(red: 0.13, green: 0.275, blue: 0.185), Color.pine], startPoint: .bottomLeading, endPoint: .topTrailing)
+                LinearGradient(colors: [Color.pine, Color.pine.opacity(0.84), Color.pine], startPoint: .bottomLeading, endPoint: .topTrailing)
                 ZStack { ForEach(0..<5) { i in Ellipse().stroke(Color.mintLeaf.opacity(0.16), lineWidth: 1).frame(width: CGFloat(130+i*17), height: CGFloat(95+i*13)) } }
                     .rotationEffect(.degrees(-38)).offset(x: 66, y: -46).accessibilityHidden(true)
             }
@@ -511,10 +569,10 @@ struct Dashboard: View {
             SettingsCard("Aparência", icon: "paintpalette") {
                 Text("Escolha a paleta do aplicativo.").foregroundStyle(.secondary)
                 SettingsActions {
-                    Button("Branco e verde") { theme = "light" }
-                        .buttonStyle(SettingsButtonStyle(primary: theme == "light"))
-                    Button("Escuro e verde") { theme = "dark" }
-                        .buttonStyle(SettingsButtonStyle(primary: theme == "dark"))
+                    ForEach(AppTheme.allCases, id: \.self) { option in
+                        Button(option.title) { theme = option.rawValue }
+                            .buttonStyle(SettingsButtonStyle(primary: theme == option.rawValue))
+                    }
                 }
             }
             if let api = store.cloudAPI {
